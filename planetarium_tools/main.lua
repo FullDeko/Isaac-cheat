@@ -4,6 +4,27 @@ local damageBonus = 0
 local bridgeToken
 local nextPoll = 0
 local treasureTarget
+local persistentCharacter = nil
+local function soloRun()
+    if game:GetNumPlayers() == 1 then return true end
+    if game:GetNumPlayers() ~= 2 then return false end
+    local first, second = Isaac.GetPlayer(0), Isaac.GetPlayer(1)
+    local twin = first:GetOtherTwin()
+    return twin ~= nil and GetPtrHash(twin) == GetPtrHash(second)
+end
+local characterCatalog = {
+    {0, "Isaac"}, {1, "Magdalene"}, {2, "Cain"}, {3, "Judas"}, {4, "Blue Baby"},
+    {5, "Eve"}, {6, "Samson"}, {7, "Azazel"}, {8, "Lazarus"}, {9, "Eden"},
+    {10, "The Lost"}, {12, "Dark Judas"}, {13, "Lilith"}, {14, "Keeper"},
+    {15, "Apollyon"}, {16, "The Forgotten"}, {18, "Bethany"}, {19, "Jacob"},
+    {21, "Tainted Isaac"}, {22, "Tainted Magdalene"}, {23, "Tainted Cain"},
+    {24, "Tainted Judas"}, {25, "Tainted Blue Baby"}, {26, "Tainted Eve"},
+    {27, "Tainted Samson"}, {28, "Tainted Azazel"}, {29, "Tainted Lazarus"},
+    {30, "Tainted Eden"}, {31, "Tainted Lost"}, {32, "Tainted Lilith"},
+    {33, "Tainted Keeper"}, {34, "Tainted Apollyon"}, {35, "Tainted Forgotten"},
+    {36, "Tainted Bethany"}, {37, "Tainted Jacob"}, {38, "Tainted Lazarus 2"},
+    {40, "Tainted Soul"}
+}
 
 local function say(message)
     Isaac.ConsoleOutput("[Planetarium Tools] " .. message .. "\n")
@@ -75,28 +96,34 @@ end, CacheFlag.CACHE_DAMAGE)
 
 mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
     damageBonus = 0
+    persistentCharacter = nil
     local seed = tostring(game:GetSeeds():GetStartSeed())
-    if continued and mod:HasData() then
-        local savedSeed, savedBonus = mod:LoadData():match("^(%-?%d+):(.+)$")
-        if savedSeed == seed then
+    if mod:HasData() then
+        local savedSeed, savedBonus, savedCharacter = mod:LoadData():match("^(%-?%d+):([^:]+):?(%-?%d*)$")
+        if continued and savedSeed == seed then
             damageBonus = tonumber(savedBonus) or 0
         end
+        persistentCharacter = tonumber(savedCharacter)
     end
     bridgeToken = nil
     nextPoll = 0
     treasureTarget = nil
-    if game:GetNumPlayers() == 1 and Isaac.GetChallenge() == 0 then
+    if soloRun() and Isaac.GetChallenge() == 0 then
         bridgeToken = seed .. "." .. tostring(Random())
         mod:SaveData("PT1 ready " .. bridgeToken .. " ready")
     end
     if game:GetNumPlayers() == 1 then
+        if continued and persistentCharacter and persistentCharacter >= 0 and persistentCharacter < 41
+            and Isaac.GetPlayer(0):GetPlayerType() ~= persistentCharacter then
+            Isaac.GetPlayer(0):ChangePlayerType(persistentCharacter)
+        end
         refreshDamage(Isaac.GetPlayer(0))
     end
 end)
 
 mod:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, function(_, shouldSave)
     if shouldSave then
-        mod:SaveData(tostring(game:GetSeeds():GetStartSeed()) .. ":" .. tostring(damageBonus))
+        mod:SaveData(tostring(game:GetSeeds():GetStartSeed()) .. ":" .. tostring(damageBonus) .. ":" .. tostring(persistentCharacter or ""))
     elseif bridgeToken then
         mod:SaveData("offline")
     end
@@ -113,11 +140,23 @@ local batchFields = {
     bombs = {0, 99, true},
     keys = {0, 99, true},
     damage = {-10000, 10000, false},
+    character = {0, 40, true},
     planetarium = {1, 1, true},
     treasure = {1, 1, true},
     boss = {1, 1, true},
     catalog = {1, 1, true},
+    characters = {1, 1, true},
+    home = {1, 1, true},
+    crackedkey = {1, 1, true},
 }
+
+local function buildCharacterCatalog()
+    local rows = {}
+    for _, entry in ipairs(characterCatalog) do
+        rows[#rows + 1] = table.concat({entry[1], entry[2]}, "\t")
+    end
+    return "characters\n" .. table.concat(rows, "\n")
+end
 
 local function buildCatalog()
     local config = Isaac.GetItemConfig()
@@ -157,11 +196,36 @@ local function applyBatch(player, params)
     if changes.catalog then
         return buildCatalog()
     end
+    if changes.characters then
+        return buildCharacterCatalog()
+    end
+    if changes.home then
+        if game:GetLevel():GetStage() ~= LevelStage.STAGE8 then
+            Isaac.ExecuteCommand("stage 13")
+        end
+        return "ok"
+    end
+    if changes.crackedkey then
+        local position = game:GetRoom():FindFreePickupSpawnPosition(player.Position, 0, true)
+        Isaac.Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_TAROTCARD,
+            Card.CARD_CRACKED_KEY, position, Vector.Zero, nil)
+        return "ok"
+    end
     if (changes.planetarium or 0) + (changes.treasure or 0) + (changes.boss or 0) > 1 then
         return "invalid"
     end
 
     if changes.item then player:AddCollectible(changes.item) end
+    if changes.character ~= nil then
+        local supported = false
+        for _, entry in ipairs(characterCatalog) do
+            if entry[1] == changes.character then supported = true break end
+        end
+        if not supported then return "invalid-character" end
+        persistentCharacter = changes.character
+        player:ChangePlayerType(changes.character)
+        refreshDamage(player)
+    end
     if changes.containers then player:AddMaxHearts(changes.containers * 2) end
     if changes.hp then player:AddHearts(changes.hp) end
     if changes.soul then player:AddSoulHearts(changes.soul) end
@@ -209,7 +273,7 @@ mod:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, function()
 end)
 
 mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
-    if not bridgeToken or game:GetNumPlayers() ~= 1 or game:GetFrameCount() < nextPoll then
+    if not bridgeToken or not soloRun() or game:GetFrameCount() < nextPoll then
         return
     end
     nextPoll = game:GetFrameCount() + 15
@@ -219,7 +283,11 @@ mod:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
     end
     -- Claim the request before changing game state so it cannot be replayed.
     mod:SaveData("PT1 busy " .. bridgeToken)
-    local result = applyBatch(Isaac.GetPlayer(0), payload)
+    local success, result = pcall(applyBatch, Isaac.GetPlayer(0), payload)
+    if not success then
+        say(tostring(result))
+        result = "command-error"
+    end
     if result ~= "travel" then
         mod:SaveData("PT1 ready " .. bridgeToken .. " " .. result)
     end
@@ -232,7 +300,7 @@ mod:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, params)
 
     local action, value = (params or ""):match("^%s*(%S*)%s*(.-)%s*$")
     if action == "" or action == "help" then
-        say("pt item <ID> | pt hp <hearts> | pt damage <bonus> | pt planetarium | pt back")
+        say("pt item <ID> | pt character <ID> | pt hp <hearts> | pt damage <bonus> | pt planetarium | pt back")
         return
     end
     if game:GetNumPlayers() ~= 1 then
@@ -251,6 +319,15 @@ mod:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, params)
             return
         end
         player:AddCollectible(id)
+    elseif action == "character" then
+        local id = amount and math.tointeger(amount)
+        if not id or id < 0 or id >= 41 then
+            say("Expected a valid PlayerType ID from 0 to 40.")
+            return
+        end
+        persistentCharacter = id
+        player:ChangePlayerType(id)
+        say("Character selected for future runs: " .. tostring(id))
     elseif action == "hp" then
         local halves = amount and math.tointeger(amount * 2)
         if not halves or halves < 1 or halves > 24 then

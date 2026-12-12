@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Windows.Forms
+﻿Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
@@ -41,10 +41,12 @@ $brand = New-Label 'PLANETARIUM' 16 $true; $brand.ForeColor = $c.Accent; $brand.
 $brand2 = New-Label 'TOOLS  /  v1.1' 8; $brand2.ForeColor = $c.Muted; $brand2.Location = [System.Drawing.Point]::new(23, 51); $sidebar.Controls.Add($brand2)
 $nav = New-Object System.Windows.Forms.FlowLayoutPanel; $nav.FlowDirection = 'TopDown'; $nav.WrapContents = $false; $nav.Dock = 'Top'; $nav.Height = 190; $nav.Location = [System.Drawing.Point]::new(12, 95); $sidebar.Controls.Add($nav)
 $navButtons = @{}
+$characterNav = New-Button '04   CHARACTERS'; $characterNav.Width = 180; $characterNav.TextAlign = 'MiddleLeft'; $characterNav.FlatAppearance.BorderSize = 0; $characterNav.Tag = 'characters'
 foreach ($item in @(@('run','RUN  /  ИЗМЕНЕНИЯ'), @('items','ITEMS  /  ПРЕДМЕТЫ'), @('travel','TRAVEL  /  ПЕРЕХОД'))) {
     $b = New-Button $item[1]; $b.Width = 180; $b.TextAlign = 'MiddleLeft'; $b.FlatAppearance.BorderSize = 0; $b.Tag = $item[0]
     $nav.Controls.Add($b); $navButtons[$item[0]] = $b
 }
+$nav.Controls.Add($characterNav); $navButtons['characters'] = $characterNav
 $navButtons.run.BackColor = $c.AccentDark
 $hint = New-Label "Одиночный забег`n`nОткрой мод в игре,`nзатем используй кнопки`nсправа. Консоль не нужна." 9; $hint.ForeColor = $c.Muted; $hint.Location = [System.Drawing.Point]::new(23, 500); $sidebar.Controls.Add($hint)
 
@@ -55,6 +57,13 @@ $statusCard = New-Object System.Windows.Forms.Panel; $statusCard.BackColor = $c.
 $statusDot = New-Label '●' 13 $true; $statusDot.ForeColor = $c.Warn; $statusDot.Location = [System.Drawing.Point]::new(14, 11); $statusCard.Controls.Add($statusDot)
 $status = New-Label 'Игра не обнаружена — запусти одиночный забег с модом' 9; $status.ForeColor = $c.Muted; $status.Location = [System.Drawing.Point]::new(37, 13); $statusCard.Controls.Add($status)
 $pages = @{}
+$characterPage = New-Object System.Windows.Forms.Panel; $characterPage.Location = [System.Drawing.Point]::new(30, 160); $characterPage.Size = [System.Drawing.Size]::new(680, 440); $characterPage.AutoScroll = $true; $characterPage.Visible = $false; $content.Controls.Add($characterPage); $pages['characters'] = $characterPage
+$characterHeader = New-Label 'CHARACTERS' 16 $true; $characterHeader.Location = [System.Drawing.Point]::new(0, 0); $characterPage.Controls.Add($characterHeader)
+$characterDescription = New-Label 'Choose a normal or Tainted character. The choice is reused in future runs.' 9; $characterDescription.ForeColor = $c.Muted; $characterDescription.Location = [System.Drawing.Point]::new(0, 31); $characterPage.Controls.Add($characterDescription)
+$loadCharacters = New-Object System.Windows.Forms.CheckBox
+$loadCharacters.AutoSize = $true
+$characterPicker = New-Object System.Windows.Forms.ComboBox; $characterPicker.DropDownStyle='DropDownList'; $characterPicker.Width=620; $characterPicker.DropDownHeight=300; $characterPicker.DisplayMember='Name'; $characterPicker.BackColor=$c.Panel2; $characterPicker.ForeColor=$c.Text; $characterPicker.Location=[System.Drawing.Point]::new(0, 120); $characterPage.Controls.Add($characterPicker)
+$chooseCharacter = New-Button 'USE AND REMEMBER CHARACTER' $true; $chooseCharacter.Location=[System.Drawing.Point]::new(0, 170); $characterPage.Controls.Add($chooseCharacter)
 foreach ($key in @('run','items','travel')) { $p = New-Object System.Windows.Forms.Panel; $p.Location = [System.Drawing.Point]::new(30, 160); $p.Size = [System.Drawing.Size]::new(680, 440); $p.AutoScroll = $true; $p.Visible = ($key -eq 'run'); $content.Controls.Add($p); $pages[$key] = $p }
 New-PageHeader $pages.run 'Быстрые изменения' 'Добавь ресурсы или установи бонус урона за один запрос.'
 New-PageHeader $pages.items 'Каталог предметов' 'Загрузи предметы из текущего запуска и выбери нужный тир.'
@@ -89,12 +98,47 @@ $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyCon
 if($steam){$connection.Game=Join-Path $steam 'steamapps/common/The Binding of Isaac Rebirth'}
 $browse = New-Button 'ПАПКА ИГРЫ…'; $browse.Location=[System.Drawing.Point]::new(30,570); $content.Controls.Add($browse)
 $browse.Add_Click({$picker=New-Object System.Windows.Forms.FolderBrowserDialog;try{$picker.SelectedPath=$connection.Game;if($picker.ShowDialog($form)-eq 'OK'){$connection.Game=$picker.SelectedPath}}finally{$picker.Dispose()}})
-function Get-BridgeFile { if(-not $connection.Game -or -not(Get-Process -Name 'isaac-ng' -ErrorAction SilentlyContinue)){return}; Get-ChildItem -LiteralPath (Join-Path $connection.Game 'data/planetarium_tools') -Filter 'save*.dat' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 }
-function Send-Request([string[]]$changes,[string]$action){try{$file=Get-BridgeFile;if(-not$file){$status.Text='Связь не найдена. Проверь папку игры и запусти забег с модом.';$statusDot.ForeColor=$c.Warn;return};$raw=[IO.File]::ReadAllText($file.FullName);if($raw -notmatch '\APT1 ready ([\d.-]+) [^\s]+'){$status.Text='Мод занят или ожидает подтверждения в игре.';return};$connection.File=$file.FullName;$connection.Token=$Matches[1];$connection.Action=$action;$temp=$file.FullName+'.'+[guid]::NewGuid().ToString('N')+'.tmp';[IO.File]::WriteAllText($temp,'PT1 request '+$connection.Token+' '+($changes -join ' '),[Text.Encoding]::ASCII);[IO.File]::Replace($temp,$file.FullName,$null);$status.Text='Запрос отправлен. Сними паузу в игре для применения.';$statusDot.ForeColor=$c.Accent;$timer.Start()}catch{$status.Text='Ошибка связи: '+$_.Exception.GetBaseException().Message;$statusDot.ForeColor=$c.Warn}}
+function Get-BridgeFile {
+    $isaac = Get-Process -Name 'isaac-ng' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $isaac) { return }
+    $gameFolder = $connection.Game
+    if ($isaac.Path) { $gameFolder = Split-Path -Parent $isaac.Path }
+    if (-not $gameFolder) { return }
+    Get-ChildItem -LiteralPath (Join-Path $gameFolder 'data/planetarium_tools') -Filter 'save*.dat' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+}
+function Send-Request([string[]]$changes,[string]$action){try{$file=Get-BridgeFile;if(-not$file){$status.Text='Связь не найдена. Проверь папку игры и запусти забег с модом.';$statusDot.ForeColor=$c.Warn;return};$raw=[IO.File]::ReadAllText($file.FullName);if($raw -notmatch '\APT1 ready ([\d.-]+) [^\s]+'){$status.Text='Мод занят или ожидает подтверждения в игре.';return};$connection.File=$file.FullName;$connection.Token=$Matches[1];$connection.Action=$action;$temp=$file.FullName+'.'+[guid]::NewGuid().ToString('N')+'.tmp';[IO.File]::WriteAllText($temp,'PT1 request '+$connection.Token+' '+($changes -join ' '),[Text.Encoding]::ASCII);[IO.File]::Replace($temp,$file.FullName,[System.Management.Automation.Language.NullString]::Value);$status.Text='Запрос отправлен. Сними паузу в игре для применения.';$statusDot.ForeColor=$c.Accent;$timer.Start()}catch{$status.Text='Ошибка связи: '+$_.Exception.GetBaseException().Message;$statusDot.ForeColor=$c.Warn}}
 $timer=New-Object System.Windows.Forms.Timer; $timer.Interval=400
 $timer.Add_Tick({try{if($connection.File -and [IO.File]::Exists($connection.File)){$reply=[IO.File]::ReadAllText($connection.File);if($reply -match '\APT1 ready ([\d.-]+) ([^\s\r\n]+)' -and $Matches[1] -eq $connection.Token){$result=$Matches[2];if($result -eq 'catalog'){$catalog.Items=@(foreach($row in ($reply -split '\r?\n' | Select-Object -Skip 1)){if($row -match '^(\d+)\t([1-4])\t(.+)$'){[pscustomobject]@{Id=[int]$Matches[1];Tier=[int]$Matches[2];Name=$Matches[3]}}});Update-ItemPicker;$status.Text='Каталог загружен: '+$catalog.Items.Count+' предметов.'}else{$status.Text=if($result -eq 'ok'){'Изменения применены.'}{'Ответ мода: '+$result}};$statusDot.ForeColor=$c.Good;$timer.Stop()}}}catch{$timer.Stop()}})
 $apply.Add_Click({$args=@();foreach($f in $fields){$v=$inputs[$f.Key].Value;if($v -ne 0){if($f.Key -in @('hp','soul')){$v*=2};$args+='{0}={1}' -f $f.Key,$v.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture)}};if($includeItem.Checked -and $itemPicker.SelectedItem.Id -gt 0){$args+='item='+$itemPicker.SelectedItem.Id};if(-not $args){$status.Text='Выбери хотя бы одно изменение.';return};Send-Request $args 'apply'})
 $loadCatalog.Add_Click({Send-Request @('catalog=1') 'catalog'}); $useItem.Add_Click({if($itemPicker.SelectedItem.Id -gt 0){Send-Request @('item='+$itemPicker.SelectedItem.Id) 'item'}else{$status.Text='Сначала загрузи и выбери предмет.'}})
+$normalNames = @('Isaac','Magdalene','Cain','Judas','Blue Baby','Eve','Samson','Azazel','Lazarus','Eden','The Lost','Lilith','Keeper','Apollyon','The Forgotten','Bethany','Jacob & Esau')
+$normalIds = @(0,1,2,3,4,5,6,7,8,9,10,13,14,15,16,18,19)
+function Update-CharacterPicker {
+    $characterPicker.Items.Clear()
+    for ($i = 0; $i -lt $normalNames.Count; $i++) {
+        $id = $normalIds[$i]
+        $name = $normalNames[$i]
+        if ($loadCharacters.Checked) {
+            $id = 21 + $i
+            if ($id -eq 37) { $name = 'Jacob' }
+            $name = 'Tainted ' + $name
+        }
+        [void]$characterPicker.Items.Add([pscustomobject]@{Id=$id; Name=$name})
+    }
+    $characterPicker.SelectedIndex = 0
+}
+$loadCharacters.Add_CheckedChanged({Update-CharacterPicker})
+Update-CharacterPicker
+$chooseCharacter.Add_Click({Send-Request @('character='+$characterPicker.SelectedItem.Id) 'character'})
+$keyButton = New-Button 'Положить треснутый ключ рядом'
+$keyButton.Add_Click({Send-Request @('crackedkey=1') 'key'})
+$homeButton = New-Button 'Перейти на этаж Home…'
+$homeButton.Add_Click({
+    if ([System.Windows.Forms.MessageBox]::Show($form,'Покинуть текущий этаж и перейти в Home за текущего персонажа?', 'Переход в Home','YesNo') -eq 'Yes') {
+        Send-Request @('home=1') 'home'
+    }
+})
 $teleport.Add_Click({$key=switch($destination.SelectedIndex){0{'boss=1'}1{'planetarium=1'}2{'treasure=1'}};Send-Request @($key) 'travel'})
 foreach($key in $navButtons.Keys){$navButtons[$key].Add_Click({param($s,$e);foreach($k in $pages.Keys){$pages[$k].Visible=($k -eq $s.Tag)};foreach($k in $navButtons.Keys){$navButtons[$k].BackColor=if($k -eq $s.Tag){$c.AccentDark}else{$c.Panel2}}})}
 # Layout is measured by WinForms: no absolute positioning or overlapping docks.
@@ -183,6 +227,7 @@ $statusDot.Anchor = 'Left'
 $pageHost = New-Object System.Windows.Forms.Panel
 $pageHost.Dock = 'Fill'
 $pageHost.Margin = [System.Windows.Forms.Padding]::new(0)
+$characterPage.Dock = 'Fill'; $characterPage.Margin = [System.Windows.Forms.Padding]::new(0); $pageHost.Controls.Add($characterPage)
 $mainLayout.Controls.Add($pageHost, 0, 3)
 foreach ($key in @('run','items','travel')) {
     $page = $pages[$key]
@@ -230,7 +275,9 @@ foreach ($key in @('run','items','travel')) {
         Add-StackRow $stack $teleport 0
     }
 }
-foreach ($button in @($apply, $loadCatalog, $useItem, $teleport, $browse)) {
+$characterStack = New-Stack; $characterStack.Padding = [System.Windows.Forms.Padding]::new(18); $characterStack.BackColor = $c.Panel; $characterPage.Controls.Add($characterStack)
+Add-StackRow $characterStack $characterHeader 8; Add-StackRow $characterStack $characterDescription 22; Add-StackRow $characterStack $loadCharacters 18; Add-StackRow $characterStack $characterPicker 20; Add-StackRow $characterStack $chooseCharacter 0
+foreach ($button in @($apply, $loadCatalog, $useItem, $teleport, $browse, $loadCharacters, $chooseCharacter)) {
     $button.AutoSize = $true
     $button.MinimumSize = [System.Drawing.Size]::new(180, 42)
     $button.Font = [System.Drawing.Font]::new('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
@@ -238,6 +285,15 @@ foreach ($button in @($apply, $loadCatalog, $useItem, $teleport, $browse)) {
 $browse.Text = 'Выбрать папку игры'
 $mainLayout.Controls.Add($browse, 0, 4)
 $browse.Anchor = 'Left, Bottom'
+$characterNav.Text = '04   Персонажи'
+$characterHeader.Text = 'Персонажи текущего забега'
+$characterDescription.Text = 'Смена персонажа не разблокирует его в меню игры. Стартовые предметы не выдаются.'
+$characterDescription.MaximumSize = [System.Drawing.Size]::new(520, 0)
+$chooseCharacter.Text = 'СМЕНИТЬ ПЕРСОНАЖА'
+$loadCharacters.Text = 'Альтернативные версии (Tainted)'
+Add-StackRow $characterStack $homeButton 8
+Add-StackRow $characterStack $keyButton 8
+$characterPicker.Dock = 'Top'
 $form.ResumeLayout($true)
 $form.Add_FormClosed({$timer.Dispose()})
 if ($env:PT_LAYOUT_CHECK -eq '1') {
